@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.schemas.api_specification import NormalizedEndpoint
-from app.services.ai.models import AttackPlan, ValidationResult
+from app.services.ai.models import AttackPlan, BolaPlanningConstraints, ValidationResult
 
 
 class AttackPlanValidator:
@@ -18,6 +18,8 @@ class AttackPlanValidator:
         self,
         plan: AttackPlan | dict[str, Any],
         endpoints: Sequence[NormalizedEndpoint],
+        *,
+        constraints: BolaPlanningConstraints | None = None,
     ) -> ValidationResult:
         """Validate a candidate without repairing hallucinated values."""
         try:
@@ -40,7 +42,17 @@ class AttackPlanValidator:
             return ValidationResult(errors=["Plan test_value must differ from original_value."])
         if not self._parameter_exists(matching_endpoint, parsed_plan.parameter_name, parsed_plan.parameter_location):
             return ValidationResult(errors=["Plan parameter does not match the discovered endpoint."])
+        if constraints is not None and not self._matches_constraints(parsed_plan, constraints):
+            return ValidationResult(errors=["Plan does not match the server-validated BOLA values."])
         return ValidationResult(plan=parsed_plan)
+
+    def _matches_constraints(self, plan: AttackPlan, constraints: BolaPlanningConstraints) -> bool:
+        return (
+            plan.parameter_name == constraints.parameter_name
+            and plan.parameter_location == constraints.parameter_location
+            and plan.original_value == constraints.original_value
+            and plan.test_value in constraints.allowed_test_values
+        )
 
     def _parameter_exists(self, endpoint: NormalizedEndpoint, name: str, location: str) -> bool:
         if location == "path":

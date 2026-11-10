@@ -11,7 +11,8 @@ import yaml
 
 from app.parsers.graphql.parser import parse_graphql_spec
 from app.parsers.openapi.parser import parse_openapi_spec
-from app.schemas.api_specification import EndpointModel, GraphQLOperation, DiscoveryCatalog
+from app.config.settings import settings
+from app.schemas.api_specification import DiscoveryCatalog, DiscoveryTarget, EndpointModel, GraphQLOperation
 from app.services.discovery.endpoint_enricher import EndpointEnrichmentService
 from app.services.discovery.endpoint_normalizer import EndpointNormalizer
 
@@ -19,13 +20,18 @@ from app.services.discovery.endpoint_normalizer import EndpointNormalizer
 class APIDiscoveryService:
     """Orchestrate discovery and parsing of multiple API specification files."""
 
-    def __init__(self) -> None:
+    def __init__(self, allowed_target_base_urls: list[str] | None = None) -> None:
         self._normalizer = EndpointNormalizer()
         self._enricher = EndpointEnrichmentService()
+        configured_targets = allowed_target_base_urls
+        if configured_targets is None:
+            configured_targets = settings.controlled_test_allowed_base_urls
+        self._allowed_target_base_urls = {self._normalize_target_url(url) for url in configured_targets}
 
     def discover(self, spec_files: Iterable[str | Path]) -> DiscoveryCatalog:
         """Parse one or more supported API specification files into a unified catalog."""
         catalog = DiscoveryCatalog()
+        targets: list[DiscoveryTarget] = []
 
         for spec_file in spec_files:
             path = Path(spec_file)
@@ -39,10 +45,12 @@ class APIDiscoveryService:
                 parsed = json.loads(content)
                 rest_endpoints = parse_openapi_spec(parsed)
                 catalog = self._normalizer.normalize_catalog(rest_endpoints, [], str(path), existing=catalog)
+                targets.extend(self._extract_allowed_targets(parsed))
             elif kind == "openapi_yaml":
                 parsed = yaml.safe_load(content)
                 rest_endpoints = parse_openapi_spec(parsed)
                 catalog = self._normalizer.normalize_catalog(rest_endpoints, [], str(path), existing=catalog)
+                targets.extend(self._extract_allowed_targets(parsed))
             elif kind == "graphql_sdl":
                 operations = self._parse_graphql_sdl(content)
                 catalog = self._normalizer.normalize_catalog([], operations, str(path), existing=catalog)
@@ -54,7 +62,81 @@ class APIDiscoveryService:
                 raise ValueError(f"Unsupported or invalid API specification: {path}")
 
         catalog = self._normalizer.deduplicate_catalog(catalog)
-        return self._enricher.enrich_catalog(catalog)
+        enriched = self._enricher.enrich_catalog(catalog)
+        return enriched.model_copy(update={"targets": self._deduplicate_targets(targets)})
+
+    def _extract_allowed_targets(self, specification: Mapping[str, Any]) -> list[DiscoveryTarget]:
+        servers = specification.get("servers") or []
+        if not isinstance(servers, list):
+            servers = []
+
+        server_entries: list[tuple[Mapping[str, Any] | None, str]] = [
+            (server, server.get("url")) for server in servers if isinstance(server, Mapping)
+        ]
+        if not server_entries and isinstance(specification.get("host"), str):
+            base_path = specification.get("basePath") if isinstance(specification.get("basePath"), str) else ""
+            schemes = specification.get("schemes") if isinstance(specification.get("schemes"), list) else ["https"]
+            server_entries = [
+                (None, f"{scheme}://{specification['host']}{base_path}")
+                for scheme in schemes if isinstance(scheme, str)
+            ]
+
+        targets: list[DiscoveryTarget] = []
+        for index, (server, raw_server_url) in enumerate(server_entries):
+            if not isinstance(raw_server_url, str):
+                continue
+            raw_url = raw_server_url.strip()
+            if not raw_url or "{" in raw_url or "}" in raw_url:
+                continue
+            try:
+                base_url = self._normalize_target_url(raw_url)
+            except ValueError:
+                continue
+            if base_url not in self._allowed_target_base_urls:
+                continue
+            label = server.get("description") if isinstance(server, Mapping) else None
+            targets.append(
+                DiscoveryTarget(
+                    id=f"target-{index}-{len(targets)}",
+                    label=str(label).strip() if isinstance(label, str) and label.strip() else base_url,
+                    base_url=base_url,
+                )
+            )
+        return targets
+
+    def _deduplicate_targets(self, targets: list[DiscoveryTarget]) -> list[DiscoveryTarget]:
+        seen: set[str] = set()
+        unique: list[DiscoveryTarget] = []
+        for target in targets:
+            if target.base_url in seen:
+                continue
+            seen.add(target.base_url)
+            unique.append(target)
+        return unique
+
+    def _normalize_target_url(self, value: str) -> str:
+        from urllib.parse import urlsplit, urlunsplit
+
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Controlled-test target must be a non-empty string.")
+        if any(char in value for char in " \t\r\n\\"):
+            raise ValueError("Controlled-test target URL contains unsupported characters.")
+
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"}:
+            raise ValueError("Controlled-test target must use the http or https scheme.")
+        if not parsed.hostname:
+            raise ValueError("Controlled-test target must include a valid hostname.")
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError("Controlled-test target contains a malformed port.") from exc
+        if port is not None and (port <= 0 or port > 65535):
+            raise ValueError("Controlled-test target contains a malformed port.")
+        if parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
+            raise ValueError("Controlled-test target URL contains unsupported components.")
+
+        return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path.rstrip("/"), "", ""))
 
     def _detect_spec_kind(self, path: Path, content: str) -> str:
         """Determine the specification kind based on extension and content."""

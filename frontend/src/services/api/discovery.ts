@@ -23,7 +23,17 @@ export interface DiscoveredEndpoint {
   };
 }
 
-interface DiscoveryResponse { items: DiscoveredEndpoint[]; }
+export interface DiscoveryTarget {
+  id: string;
+  label: string;
+  base_url: string;
+}
+
+export interface DiscoveryResult {
+  discovery_id: string | null;
+  items: DiscoveredEndpoint[];
+  targets: DiscoveryTarget[];
+}
 
 export class DiscoveryApiError extends Error {
   constructor(message: string, readonly code: "INVALID_SPECIFICATION" | "SERVER_UNAVAILABLE") {
@@ -33,7 +43,7 @@ export class DiscoveryApiError extends Error {
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 
-export async function discoverApi(request: DiscoveryRequest): Promise<DiscoveredEndpoint[]> {
+export async function discoverApi(request: DiscoveryRequest): Promise<DiscoveryResult> {
   try {
     const response = await fetch(`${API_BASE_URL}/api/v1/discovery`, {
       method: "POST",
@@ -48,7 +58,12 @@ export async function discoverApi(request: DiscoveryRequest): Promise<Discovered
         response.status >= 500 ? "SERVER_UNAVAILABLE" : "INVALID_SPECIFICATION"
       );
     }
-    return (payload as DiscoveryResponse).items;
+    const result = payload as Partial<DiscoveryResult>;
+    return {
+      discovery_id: result.discovery_id ?? null,
+      items: result.items ?? [],
+      targets: result.targets ?? []
+    };
   } catch (error) {
     if (error instanceof DiscoveryApiError) throw error;
     throw new DiscoveryApiError("The discovery server is unavailable. Please try again.", "SERVER_UNAVAILABLE");

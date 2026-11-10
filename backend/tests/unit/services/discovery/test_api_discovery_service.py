@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -127,3 +128,144 @@ def test_discovery_service_rejects_invalid_or_unsupported_files(tmp_path: Path, 
 
     with pytest.raises(ValueError):
         service.discover([spec_path])
+
+
+def test_discovery_service_exposes_only_allowlisted_openapi_targets(tmp_path: Path) -> None:
+    spec_path = tmp_path / "openapi.json"
+    spec_path.write_text(
+        json.dumps(
+            {
+                "openapi": "3.0.0",
+                "servers": [
+                    {"url": "https://api.example.test/v1", "description": "Approved"},
+                    {"url": "https://unapproved.example.test"},
+                ],
+                "paths": {"/users/{id}": {"get": {"responses": {"200": {"description": "ok"}}}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    catalog = APIDiscoveryService(["https://api.example.test/v1"]).discover([spec_path])
+
+    assert [(target.label, target.base_url) for target in catalog.targets] == [
+        ("Approved", "https://api.example.test/v1")
+    ]
+
+
+def _write_spec_with_servers(tmp_path: Path, servers: list[object]) -> Path:
+    spec_path = tmp_path / "openapi.json"
+    spec_path.write_text(
+        json.dumps(
+            {
+                "openapi": "3.0.0",
+                "servers": servers,
+                "paths": {"/users/{id}": {"get": {"responses": {"200": {"description": "ok"}}}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return spec_path
+
+
+def test_discovery_service_excludes_all_targets_when_allowlist_is_empty(tmp_path: Path) -> None:
+    spec_path = _write_spec_with_servers(
+        tmp_path,
+        [{"url": "https://api.example.test/v1", "description": "Approved"}],
+    )
+
+    catalog = APIDiscoveryService([]).discover([spec_path])
+
+    assert catalog.targets == []
+
+
+def test_discovery_service_excludes_file_scheme_url(tmp_path: Path) -> None:
+    spec_path = _write_spec_with_servers(
+        tmp_path,
+        [{"url": "file:///etc/passwd", "description": "File scheme"}],
+    )
+
+    catalog = APIDiscoveryService(["https://api.example.test/v1"]).discover([spec_path])
+
+    assert catalog.targets == []
+
+
+def test_discovery_service_excludes_url_with_credentials(tmp_path: Path) -> None:
+    spec_path = _write_spec_with_servers(
+        tmp_path,
+        [{"url": "https://user:pass@api.example.test/v1", "description": "Credentials"}],
+    )
+
+    catalog = APIDiscoveryService(["https://api.example.test/v1"]).discover([spec_path])
+
+    assert catalog.targets == []
+
+
+def test_discovery_service_excludes_url_with_query_string(tmp_path: Path) -> None:
+    spec_path = _write_spec_with_servers(
+        tmp_path,
+        [{"url": "https://api.example.test/v1?token=abc", "description": "Query string"}],
+    )
+
+    catalog = APIDiscoveryService(["https://api.example.test/v1"]).discover([spec_path])
+
+    assert catalog.targets == []
+
+
+def test_discovery_service_excludes_url_with_fragment(tmp_path: Path) -> None:
+    spec_path = _write_spec_with_servers(
+        tmp_path,
+        [{"url": "https://api.example.test/v1#section", "description": "Fragment"}],
+    )
+
+    catalog = APIDiscoveryService(["https://api.example.test/v1"]).discover([spec_path])
+
+    assert catalog.targets == []
+
+
+def test_discovery_service_excludes_malformed_port(tmp_path: Path) -> None:
+    spec_path = _write_spec_with_servers(
+        tmp_path,
+        [{"url": "https://api.example.test:notaport/v1", "description": "Bad port"}],
+    )
+
+    catalog = APIDiscoveryService(["https://api.example.test/v1"]).discover([spec_path])
+
+    assert catalog.targets == []
+
+
+def test_discovery_service_excludes_lookalike_hostname(tmp_path: Path) -> None:
+    spec_path = _write_spec_with_servers(
+        tmp_path,
+        [{"url": "https://api.example.test.evil.example/v1", "description": "Lookalike"}],
+    )
+
+    catalog = APIDiscoveryService(["https://api.example.test/v1"]).discover([spec_path])
+
+    assert catalog.targets == []
+
+
+def test_discovery_service_retains_approved_https_target_with_base_path(tmp_path: Path) -> None:
+    spec_path = _write_spec_with_servers(
+        tmp_path,
+        [{"url": "https://api.example.test/v1", "description": "Approved"}],
+    )
+
+    catalog = APIDiscoveryService(["https://api.example.test/v1"]).discover([spec_path])
+
+    assert [(target.label, target.base_url) for target in catalog.targets] == [
+        ("Approved", "https://api.example.test/v1")
+    ]
+
+
+def test_discovery_service_retains_correct_description_with_non_mapping_server_entry(tmp_path: Path) -> None:
+    spec_path = _write_spec_with_servers(
+        tmp_path,
+        ["not a mapping entry", {"url": "https://api.example.test/v1", "description": "Approved"}],
+    )
+
+    catalog = APIDiscoveryService(["https://api.example.test/v1"]).discover([spec_path])
+
+    assert [(target.label, target.base_url) for target in catalog.targets] == [
+        ("Approved", "https://api.example.test/v1")
+    ]

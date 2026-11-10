@@ -23,6 +23,21 @@ class AttackPlan(BaseModel):
     evidence_required: bool
 
 
+class BolaPlanningConstraints(BaseModel):
+    """Server-validated runtime values that bound a single BOLA hypothesis."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    parameter_name: str = Field(min_length=1)
+    parameter_location: Literal["path", "query"]
+    original_value: str = Field(min_length=1)
+    candidate_test_values: list[str] = Field(min_length=1)
+
+    @property
+    def allowed_test_values(self) -> set[str]:
+        return set(self.candidate_test_values)
+
+
 class ValidationResult(BaseModel):
     """Controlled result returned by the attack-plan trust boundary."""
 

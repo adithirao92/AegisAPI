@@ -8,10 +8,14 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-from fastapi import APIRouter, HTTPException, status
+from typing import Annotated
 
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.api.deps import get_discovery_session_store
 from app.schemas.api_specification import DiscoveryCatalog, DiscoveryRequest
 from app.services.discovery.engine import APIDiscoveryService
+from app.services.discovery.session import DiscoverySessionStore
 
 
 router = APIRouter(tags=["discovery"])
@@ -26,7 +30,10 @@ _MAX_SPECIFICATION_BYTES = 2_000_000
 
 
 @router.post("/discovery", response_model=DiscoveryCatalog)
-def discover_specification(request: DiscoveryRequest) -> DiscoveryCatalog:
+def discover_specification(
+    request: DiscoveryRequest,
+    sessions: Annotated[DiscoverySessionStore, Depends(get_discovery_session_store)],
+) -> DiscoveryCatalog:
     """Parse and enrich one submitted specification through the existing discovery service."""
     content, filename = _resolve_source(request)
     suffix = _resolve_suffix(filename, request.format_hint)
@@ -42,7 +49,9 @@ def discover_specification(request: DiscoveryRequest) -> DiscoveryCatalog:
             temporary_file.write(content)
             temporary_path = Path(temporary_file.name)
 
-        return APIDiscoveryService().discover([temporary_path])
+        catalog = APIDiscoveryService().discover([temporary_path])
+        discovery_id = sessions.register(catalog)
+        return catalog.model_copy(update={"discovery_id": discovery_id})
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     finally:

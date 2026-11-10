@@ -10,7 +10,7 @@ import requests
 from app.config.settings import settings
 from app.schemas.api_specification import NormalizedEndpoint
 from app.services.ai.interfaces import AttackPlanner
-from app.services.ai.models import AttackPlan, PlanningResult
+from app.services.ai.models import AttackPlan, BolaPlanningConstraints, PlanningResult
 from app.services.ai.prompts import build_bola_prompt
 from app.services.ai.validator import AttackPlanValidator
 
@@ -30,7 +30,11 @@ class OllamaAttackPlanner(AttackPlanner):
         self._model = model or settings.ollama_model
         self._timeout_seconds = timeout_seconds or settings.ollama_timeout_seconds
 
-    def plan(self, endpoint: NormalizedEndpoint) -> PlanningResult:
+    def plan(
+        self,
+        endpoint: NormalizedEndpoint,
+        constraints: BolaPlanningConstraints | None = None,
+    ) -> PlanningResult:
         """Return only validator-approved BOLA plans for a discovered REST endpoint."""
         if not self._has_bola_candidate(endpoint):
             return PlanningResult()
@@ -40,7 +44,7 @@ class OllamaAttackPlanner(AttackPlanner):
                 f"{self._base_url}/api/generate",
                 json={
                     "model": self._model,
-                    "prompt": build_bola_prompt(endpoint),
+                    "prompt": build_bola_prompt(endpoint, constraints),
                     "format": "json",
                     "stream": False,
                     "options": {"temperature": 0},
@@ -61,7 +65,7 @@ class OllamaAttackPlanner(AttackPlanner):
         valid_plans: list[AttackPlan] = []
         errors: list[str] = []
         for candidate in candidates:
-            validation = self._validator.validate(candidate, [endpoint])
+            validation = self._validator.validate(candidate, [endpoint], constraints=constraints)
             if validation.is_valid and validation.plan is not None:
                 valid_plans.append(validation.plan)
             else:

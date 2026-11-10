@@ -91,6 +91,8 @@ class DiscoveryCatalog(BaseModel):
     """Unified catalog returned by the API discovery service."""
 
     items: list[NormalizedEndpoint] = Field(default_factory=list)
+    discovery_id: str | None = None
+    targets: list["DiscoveryTarget"] = Field(default_factory=list)
 
     @property
     def endpoints(self) -> list[NormalizedEndpoint]:
@@ -99,6 +101,14 @@ class DiscoveryCatalog(BaseModel):
     @property
     def operations(self) -> list[NormalizedEndpoint]:
         return [item for item in self.items if item.endpoint_type == "graphql"]
+
+
+class DiscoveryTarget(BaseModel):
+    """A server-approved target extracted from a discovered API specification."""
+
+    id: str
+    label: str
+    base_url: str
 
 
 class DiscoveryRequest(BaseModel):

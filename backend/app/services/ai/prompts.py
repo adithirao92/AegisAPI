@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from app.schemas.api_specification import NormalizedEndpoint
+from app.services.ai.models import BolaPlanningConstraints
 
 
 SYSTEM_INSTRUCTIONS = """You generate only a controlled BOLA/IDOR TEST PLAN for AegisAPI.
@@ -17,7 +18,10 @@ Return strict JSON only: {"plans":[{"attack_type":"bola","endpoint":"...","metho
 """
 
 
-def build_bola_prompt(endpoint: NormalizedEndpoint) -> str:
+def build_bola_prompt(
+    endpoint: NormalizedEndpoint,
+    constraints: BolaPlanningConstraints | None = None,
+) -> str:
     """Construct a prompt from normalized structural metadata only, never descriptions."""
     path_parameters = [
         {"name": name, "location": "path"}
@@ -40,7 +44,22 @@ def build_bola_prompt(endpoint: NormalizedEndpoint) -> str:
         "sensitivity": endpoint.enrichment.sensitivity,
         "resource_group": endpoint.enrichment.resource_group,
     }
-    return f"{SYSTEM_INSTRUCTIONS}\nUNTRUSTED_ENDPOINT_METADATA={json.dumps(metadata, sort_keys=True)}"
+    constraint_metadata = None
+    if constraints is not None:
+        constraint_metadata = {
+            "parameter_name": constraints.parameter_name,
+            "parameter_location": constraints.parameter_location,
+            "original_value": constraints.original_value,
+            "candidate_test_values": constraints.candidate_test_values,
+        }
+    return (
+        f"{SYSTEM_INSTRUCTIONS}\n"
+        "When BOLA_VALUE_CONSTRAINTS is present, use exactly its parameter_name, "
+        "parameter_location, original_value, and one candidate_test_values entry. "
+        "Never invent a value.\n"
+        f"UNTRUSTED_ENDPOINT_METADATA={json.dumps(metadata, sort_keys=True)}\n"
+        f"BOLA_VALUE_CONSTRAINTS={json.dumps(constraint_metadata, sort_keys=True)}"
+    )
 
 
 def _path_parameter_names(path: str | None) -> list[str]:

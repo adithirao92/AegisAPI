@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from app.schemas.api_specification import NormalizedEndpoint, ParameterDefinition
-from app.services.ai import AttackPlan, AttackPlanValidator
+from app.services.ai import AttackPlan, AttackPlanValidator, BolaPlanningConstraints
 
 
 def endpoint() -> NormalizedEndpoint:
@@ -59,3 +59,13 @@ def test_validator_rejects_unsupported_attack_type_and_missing_fields() -> None:
 
     assert not unsupported.is_valid
     assert not missing.is_valid
+
+
+def test_validator_rejects_plan_values_outside_server_constraints() -> None:
+    constraints = BolaPlanningConstraints(
+        parameter_name="id", parameter_location="path", original_value="123", candidate_test_values=["124"]
+    )
+    result = AttackPlanValidator().validate(plan(test_value="999"), [endpoint()], constraints=constraints)
+
+    assert not result.is_valid
+    assert "server-validated" in result.errors[0]

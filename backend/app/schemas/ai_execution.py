@@ -7,17 +7,46 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from app.services.ai.execution import AttackExecutionEvidence, ControlledTestExecutionResult
-from app.services.ai.models import AttackPlan
+from app.services.ai.models import AttackPlan, BolaPlanningConstraints
 from app.services.execution.models import ExecutionResponse, ExecutionStatus
 
 
 class ControlledTestRequest(BaseModel):
-    """Browser-safe request: plan plus a server-issued context reference only."""
+    """Browser-safe request: a server-issued context reference only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    context_id: UUID
+
+
+class PrepareControlledTestRequest(BaseModel):
+    """Constrained browser input used to prepare a single BOLA test hypothesis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    discovery_id: UUID
+    endpoint_id: str
+    target_id: str
+    bola_values: BolaPlanningConstraints
+
+
+class AuthenticationReadiness(BaseModel):
+    """Non-secret authentication readiness information for the test review UI."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    required: bool
+    status: str
+
+
+class PrepareControlledTestResponse(BaseModel):
+    """A server-stored plan ready for explicit user confirmation."""
 
     model_config = ConfigDict(extra="forbid")
 
     context_id: UUID
     attack_plan: AttackPlan
+    authentication: AuthenticationReadiness
 
 
 class ControlledTestResponse(BaseModel):

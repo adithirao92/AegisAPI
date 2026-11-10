@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
     ollama_timeout_seconds: float = 15.0
+    controlled_test_allowed_base_urls: list[str] = []
+    discovery_session_ttl_seconds: int = 900
+    controlled_test_context_ttl_seconds: int = 300
 
 
 settings = Settings()

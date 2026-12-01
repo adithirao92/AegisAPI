@@ -12,6 +12,7 @@ from app.services.ai.models import AttackPlan, BolaPlanningConstraints
 from app.services.ai.test_context import ControlledTestContext, ControlledTestContextStore
 from app.services.ai.validator import AttackPlanValidator
 from app.services.auth.auth_injector import AuthenticationInjector
+from app.services.auth.exceptions import CredentialValidationError
 from app.services.auth.manager import AuthenticationManager
 from app.services.discovery.session import DiscoverySessionStore
 from app.services.execution.models import ExecutionRequest
@@ -51,6 +52,7 @@ class ControlledTestPreparationService:
         endpoint_id: str,
         target_id: str,
         constraints: BolaPlanningConstraints,
+        auth_profile_id: str | None = None,
     ) -> PrepareControlledTestResponse:
         """Prepare a reviewable plan using exclusively server-resolved request inputs."""
         try:
@@ -66,7 +68,7 @@ class ControlledTestPreparationService:
             raise ControlledTestPreparationError("Selected target is not approved for this discovery session.")
 
         self._validate_endpoint_eligibility(endpoint, constraints)
-        auth_data, readiness = self._resolve_authentication(endpoint)
+        auth_data, readiness = self._resolve_authentication(endpoint, auth_profile_id)
         original_request = self._build_original_request(endpoint, target.base_url, constraints)
 
         planning = self._planner.plan(endpoint, constraints)
@@ -141,19 +143,51 @@ class ControlledTestPreparationService:
     def _resolve_authentication(
         self,
         endpoint: NormalizedEndpoint,
+        auth_profile_id: str | None = None,
     ) -> tuple[RequestAuthenticationData | None, AuthenticationReadiness]:
+        if auth_profile_id is not None:
+            resolution = self._authentication_manager.resolve_authentication(
+                endpoint,
+                endpoint.enrichment,
+                profile_id=auth_profile_id,
+            )
+            if not resolution.success:
+                raise ControlledTestPreparationError("Authentication is not ready for the selected endpoint.", 409)
+            context = self._authentication_manager.get_authentication_context(
+                endpoint,
+                endpoint.enrichment,
+                profile_id=auth_profile_id,
+            )
+            try:
+                auth_data = self._authentication_injector.build_request_auth(context)
+            except CredentialValidationError as exc:
+                raise ControlledTestPreparationError("Authentication is not ready for the selected endpoint.", 409) from exc
+            return auth_data, AuthenticationReadiness(
+                required=True,
+                status=resolution.status.value,
+                profile_id=auth_profile_id,
+            )
+
         required = endpoint.enrichment.auth_required
         resolution = self._authentication_manager.resolve_authentication(endpoint, endpoint.enrichment)
         if not resolution.success:
             raise ControlledTestPreparationError("Authentication is not ready for the selected endpoint.", 409)
         if not required:
-            return None, AuthenticationReadiness(required=False, status=resolution.status.value)
+            return None, AuthenticationReadiness(
+                required=False,
+                status=resolution.status.value,
+                profile_id=resolution.profile_id,
+            )
         context = self._authentication_manager.get_authentication_context(endpoint, endpoint.enrichment)
         try:
             auth_data = self._authentication_injector.build_request_auth(context)
         except ValueError as exc:
             raise ControlledTestPreparationError("Authentication is not ready for the selected endpoint.", 409) from exc
-        return auth_data, AuthenticationReadiness(required=True, status=resolution.status.value)
+        return auth_data, AuthenticationReadiness(
+            required=True,
+            status=resolution.status.value,
+            profile_id=resolution.profile_id,
+        )
 
     def _build_original_request(
         self,

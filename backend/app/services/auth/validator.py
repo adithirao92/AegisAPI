@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from app.schemas.auth import (
@@ -31,15 +31,21 @@ class AuthenticationValidator:
                 details={"auth_type": profile.auth_type.value},
             )
 
-        if profile.expires_at is not None and datetime.now() >= profile.expires_at:
-            return AuthenticationValidationResult(
-                success=False,
-                status=AuthenticationValidationStatus.EXPIRED,
-                message="Credential profile has expired",
-                profile_id=profile.id,
-                error_code="expired_credentials",
-                details={"expires_at": profile.expires_at.isoformat()},
-            )
+        if profile.expires_at is not None:
+            expires_at = profile.expires_at
+            if expires_at.tzinfo is None:
+                is_expired = datetime.now() >= expires_at
+            else:
+                is_expired = datetime.now(UTC) >= expires_at
+            if is_expired:
+                return AuthenticationValidationResult(
+                    success=False,
+                    status=AuthenticationValidationStatus.EXPIRED,
+                    message="Credential profile has expired",
+                    profile_id=profile.id,
+                    error_code="expired_credentials",
+                    details={"expires_at": profile.expires_at.isoformat()},
+                )
 
         if profile.credential_metadata is None:
             return AuthenticationValidationResult(

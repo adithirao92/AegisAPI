@@ -47,6 +47,7 @@ def prepare_controlled_test(
             endpoint_id=request.endpoint_id,
             target_id=request.target_id,
             constraints=request.bola_values,
+            auth_profile_id=request.auth_profile_id,
         )
     except ControlledTestPreparationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

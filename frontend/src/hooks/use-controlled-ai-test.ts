@@ -14,7 +14,13 @@ export function useControlledAiTest() {
   const [stage, setStage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function prepare(input: { discoveryId: string; endpointId: string; targetId: string; values: BolaValues }) {
+  async function prepare(input: {
+    discoveryId: string;
+    endpointId: string;
+    targetId: string;
+    values: BolaValues;
+    authProfileId?: string;
+  }) {
     setError(null);
     setResult(null);
     setStage("Preparing controlled AI test...");
@@ -23,7 +29,8 @@ export function useControlledAiTest() {
         discovery_id: input.discoveryId,
         endpoint_id: input.endpointId,
         target_id: input.targetId,
-        bola_values: input.values
+        bola_values: input.values,
+        auth_profile_id: input.authProfileId
       });
       setPreparedTest(response);
     } catch (caught) {

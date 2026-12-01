@@ -29,6 +29,9 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
 
 def initialize_database(engine: Engine) -> None:
     """Create the Phase 9 persistence schema."""
+    from app.models import authentication_profile
+
+    _ = authentication_profile.AuthenticationProfileRecord
     Base.metadata.create_all(bind=engine)
 
 

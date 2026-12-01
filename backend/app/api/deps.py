@@ -1,20 +1,38 @@
 """Shared FastAPI dependencies for ephemeral controlled-test flows."""
 
 from app.config.settings import settings
+from app.db.database import create_database_engine, create_session_factory
+from app.db.repositories.authentication_profile import SqlAlchemyCredentialStore
 from app.services.ai.ollama_planner import OllamaAttackPlanner
 from app.services.ai.preparation import ControlledTestPreparationService
 from app.services.ai.test_context import ControlledTestContextStore
 from app.services.auth.auth_injector import AuthenticationInjector
-from app.services.auth.credential_store import InMemoryCredentialStore
+from app.services.auth.credential_store import CredentialStore
+from app.services.auth.credential_vault import CredentialVault
 from app.services.auth.manager import AuthenticationManager
 from app.services.discovery.session import DiscoverySessionStore
 
 
+database_engine = create_database_engine(settings.database_url)
+database_session_factory = create_session_factory(database_engine)
 _discovery_sessions = DiscoverySessionStore(settings.discovery_session_ttl_seconds)
 _test_contexts = ControlledTestContextStore(settings.controlled_test_context_ttl_seconds)
-_credential_store = InMemoryCredentialStore()
+_credential_store = SqlAlchemyCredentialStore(
+    session_factory=database_session_factory,
+    vault=CredentialVault(settings.credential_encryption_key),
+)
 _authentication_manager = AuthenticationManager(_credential_store)
 _authentication_injector = AuthenticationInjector()
+
+
+def get_credential_store() -> CredentialStore:
+    """Return the application-owned credential profile store."""
+    return _credential_store
+
+
+def get_authentication_manager() -> AuthenticationManager:
+    """Return the application-owned authentication manager."""
+    return _authentication_manager
 
 
 def get_discovery_session_store() -> DiscoverySessionStore:

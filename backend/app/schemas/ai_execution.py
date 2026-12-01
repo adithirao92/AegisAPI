@@ -28,6 +28,7 @@ class PrepareControlledTestRequest(BaseModel):
     endpoint_id: str
     target_id: str
     bola_values: BolaPlanningConstraints
+    auth_profile_id: str | None = None
 
 
 class AuthenticationReadiness(BaseModel):
@@ -37,6 +38,7 @@ class AuthenticationReadiness(BaseModel):
 
     required: bool
     status: str
+    profile_id: str | None = None
 
 
 class PrepareControlledTestResponse(BaseModel):

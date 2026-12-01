@@ -106,3 +106,30 @@ def test_manager_creates_authentication_context() -> None:
     assert context.authentication_type == AuthenticationType.API_KEY
     assert context.profile_id == "profile-5"
     assert context.validation_status == AuthenticationValidationStatus.VALID
+
+
+def test_manager_resolves_explicit_profile_instead_of_first_matching_profile() -> None:
+    store = InMemoryCredentialStore()
+    store.store(make_profile("alice-101"))
+    store.store(make_profile("bob-202"))
+    manager = AuthenticationManager(store)
+    endpoint = DummyEndpoint("endpoint-7")
+    enrichment = EndpointEnrichmentMetadata(auth_required=False)
+
+    result = manager.resolve_authentication(endpoint, enrichment, profile_id="bob-202")
+    context = manager.get_authentication_context(endpoint, enrichment, profile_id="bob-202")
+
+    assert result.success is True
+    assert result.profile_id == "bob-202"
+    assert context.profile_id == "bob-202"
+    assert context.validation_status == AuthenticationValidationStatus.VALID
+
+
+def test_manager_returns_missing_for_nonexistent_explicit_profile() -> None:
+    manager = AuthenticationManager(InMemoryCredentialStore())
+
+    result = manager.resolve_authentication(DummyEndpoint("endpoint-8"), profile_id="missing")
+
+    assert result.success is False
+    assert result.status == AuthenticationValidationStatus.MISSING
+    assert result.error_code == "missing_profile"

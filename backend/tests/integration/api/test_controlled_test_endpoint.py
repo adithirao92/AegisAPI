@@ -11,11 +11,21 @@ from app.api.deps import get_controlled_test_context_store, get_controlled_test_
 from app.api.v1.routes.ai import get_controlled_test_executor
 from app.main import app
 from app.schemas.ai_execution import AuthenticationReadiness, PrepareControlledTestResponse
-from app.schemas.api_specification import NormalizedEndpoint
-from app.services.ai.preparation import ControlledTestPreparationError
+from app.schemas.api_specification import (
+    DiscoveryCatalog,
+    DiscoveryTarget,
+    EndpointEnrichmentMetadata,
+    NormalizedEndpoint,
+)
+from app.schemas.auth import ApiKeyCredentialMetadata, AuthenticationProfile, AuthenticationType
+from app.services.ai.preparation import ControlledTestPreparationError, ControlledTestPreparationService
 from app.services.ai.execution import AttackExecutionEvidence, ControlledTestExecutionResult
-from app.services.ai.models import AttackPlan
+from app.services.ai.models import AttackPlan, BolaPlanningConstraints, PlanningResult
 from app.services.ai.test_context import ControlledTestContext, ControlledTestContextStore
+from app.services.auth.auth_injector import AuthenticationInjector
+from app.services.auth.credential_store import InMemoryCredentialStore
+from app.services.auth.manager import AuthenticationManager
+from app.services.discovery.session import DiscoverySessionStore
 from app.services.execution.models import ExecutionRequest, ExecutionResponse, ExecutionStatus
 
 
@@ -72,6 +82,18 @@ class FakeControlledTestExecutor:
         )
 
 
+@dataclass
+class StaticPlanner:
+    plan_result: PlanningResult
+
+    def plan(
+        self,
+        endpoint: NormalizedEndpoint,
+        constraints: BolaPlanningConstraints | None = None,
+    ) -> PlanningResult:
+        return self.plan_result
+
+
 @pytest.fixture
 def client_setup() -> tuple[TestClient, ControlledTestContextStore, FakePreparationService, FakeControlledTestExecutor]:
     contexts = ControlledTestContextStore(60)
@@ -111,7 +133,7 @@ def test_prepare_endpoint_returns_server_generated_review_data(
 
     assert response.status_code == 200
     assert response.json()["attack_plan"]["test_value"] == "124"
-    assert response.json()["authentication"] == {"required": False, "status": "valid"}
+    assert response.json()["authentication"] == {"required": False, "status": "valid", "profile_id": None}
     assert len(preparation.calls) == 1
 
 
@@ -159,6 +181,89 @@ def _prepare_payload() -> dict[str, object]:
             "candidate_test_values": ["124"],
         },
     }
+
+
+def _explicit_auth_preparation(
+    client_setup: tuple[TestClient, ControlledTestContextStore, FakePreparationService, FakeControlledTestExecutor],
+) -> tuple[TestClient, ControlledTestContextStore, dict[str, object]]:
+    client, _, _, _ = client_setup
+    sessions = DiscoverySessionStore(60)
+    contexts = ControlledTestContextStore(60)
+    endpoint = NormalizedEndpoint(
+        id="users-get",
+        endpoint_type="rest",
+        path="/users/{id}",
+        method="GET",
+        enrichment=EndpointEnrichmentMetadata(auth_required=False),
+    )
+    discovery_id = sessions.register(
+        DiscoveryCatalog(
+            items=[endpoint],
+            targets=[DiscoveryTarget(id="target-1", label="Test", base_url="https://api.example.test")],
+        )
+    )
+    credentials = InMemoryCredentialStore()
+    credentials.store(
+        AuthenticationProfile(
+            id="alice-101",
+            name="Alice",
+            auth_type=AuthenticationType.API_KEY,
+            credential_metadata=ApiKeyCredentialMetadata(
+                key_name="X-User-Id", value="101", location="header"
+            ),
+        )
+    )
+    credentials.store(
+        AuthenticationProfile(
+            id="bob-202",
+            name="Bob",
+            auth_type=AuthenticationType.API_KEY,
+            credential_metadata=ApiKeyCredentialMetadata(
+                key_name="X-User-Id", value="202", location="header"
+            ),
+        )
+    )
+    preparation = ControlledTestPreparationService(
+        discovery_sessions=sessions,
+        test_contexts=contexts,
+        planner=StaticPlanner(PlanningResult(plans=[make_plan()])),
+        authentication_manager=AuthenticationManager(credentials),
+        authentication_injector=AuthenticationInjector(),
+    )
+    app.dependency_overrides[get_controlled_test_preparation_service] = lambda: preparation
+    payload = _prepare_payload()
+    payload["discovery_id"] = discovery_id
+    return client, contexts, payload
+
+
+def test_prepare_uses_explicit_profile_for_unauthenticated_endpoint(
+    client_setup: tuple[TestClient, ControlledTestContextStore, FakePreparationService, FakeControlledTestExecutor],
+) -> None:
+    client, contexts, payload = _explicit_auth_preparation(client_setup)
+    payload["auth_profile_id"] = "bob-202"
+
+    response = client.post("/api/v1/ai/prepare-test", json=payload)
+
+    assert response.status_code == 200
+    assert response.json()["authentication"] == {
+        "required": True,
+        "status": "valid",
+        "profile_id": "bob-202",
+    }
+    prepared = contexts.consume(response.json()["context_id"])
+    assert prepared.context.auth_data is not None
+    assert prepared.context.auth_data.headers == {"X-User-Id": "202"}
+
+
+def test_prepare_nonexistent_explicit_profile_returns_409(
+    client_setup: tuple[TestClient, ControlledTestContextStore, FakePreparationService, FakeControlledTestExecutor],
+) -> None:
+    client, _, payload = _explicit_auth_preparation(client_setup)
+    payload["auth_profile_id"] = "not-found"
+
+    response = client.post("/api/v1/ai/prepare-test", json=payload)
+
+    assert response.status_code == 409
 
 
 def test_prepare_unknown_discovery_id_returns_404(

@@ -13,6 +13,7 @@ from app.schemas.auth import (
     AuthenticationValidationStatus,
 )
 from app.services.auth.credential_store import CredentialStore
+from app.services.auth.exceptions import CredentialNotFoundError
 from app.services.auth.validator import AuthenticationValidator
 
 
@@ -27,9 +28,27 @@ class AuthenticationManager:
         self,
         endpoint: object,
         enrichment: EndpointEnrichmentMetadata | None = None,
+        *,
+        profile_id: str | None = None,
     ) -> AuthenticationValidationResult:
         """Resolve and validate authentication for an endpoint-like object."""
         endpoint_id = getattr(endpoint, "id", None) or getattr(endpoint, "name", None) or "unknown"
+        if profile_id is not None:
+            try:
+                profile = self._credential_store.retrieve(profile_id)
+            except CredentialNotFoundError:
+                return AuthenticationValidationResult(
+                    success=False,
+                    status=AuthenticationValidationStatus.MISSING,
+                    message="Selected credential profile was not found",
+                    profile_id=None,
+                    error_code="missing_profile",
+                    details={"endpoint_id": endpoint_id},
+                )
+            result = self._validator.validate_profile(profile)
+            result.details["endpoint_id"] = endpoint_id
+            return result
+
         auth_type, unsupported = self._determine_auth_type(enrichment)
 
         if unsupported:
@@ -80,22 +99,34 @@ class AuthenticationManager:
         self,
         endpoint: object,
         enrichment: EndpointEnrichmentMetadata | None = None,
+        *,
+        profile_id: str | None = None,
     ) -> AuthenticationContext:
         """Build a downstream authentication context object for scan execution."""
         endpoint_id = getattr(endpoint, "id", None) or getattr(endpoint, "name", None) or "unknown"
-        auth_type, unsupported = self._determine_auth_type(enrichment)
         profile: AuthenticationProfile | None = None
         validation_status = AuthenticationValidationStatus.PENDING
 
-        if unsupported:
-            validation_status = AuthenticationValidationStatus.UNSUPPORTED
-        elif auth_type is not None:
-            profile = self._find_profile(auth_type)
-            if profile is None:
+        if profile_id is not None:
+            try:
+                profile = self._credential_store.retrieve(profile_id)
+            except CredentialNotFoundError:
                 validation_status = AuthenticationValidationStatus.MISSING
             else:
                 result = self._validator.validate_profile(profile)
                 validation_status = result.status
+            auth_type = profile.auth_type if profile is not None else None
+        else:
+            auth_type, unsupported = self._determine_auth_type(enrichment)
+            if unsupported:
+                validation_status = AuthenticationValidationStatus.UNSUPPORTED
+            elif auth_type is not None:
+                profile = self._find_profile(auth_type)
+                if profile is None:
+                    validation_status = AuthenticationValidationStatus.MISSING
+                else:
+                    result = self._validator.validate_profile(profile)
+                    validation_status = result.status
 
         return AuthenticationContext(
             endpoint_id=endpoint_id,

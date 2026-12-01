@@ -22,7 +22,7 @@ export interface BolaValues {
 export interface PreparedTest {
   context_id: string;
   attack_plan: AttackPlan;
-  authentication: { required: boolean; status: string };
+  authentication: { required: boolean; status: string; profile_id?: string | null };
 }
 
 export interface ControlledTestResult {
@@ -73,6 +73,7 @@ export function prepareAiTest(input: {
   endpoint_id: string;
   target_id: string;
   bola_values: BolaValues;
+  auth_profile_id?: string;
 }) {
   return request<PreparedTest>("/api/v1/ai/prepare-test", input);
 }

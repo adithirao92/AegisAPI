@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.api.deps import (
     get_controlled_test_context_store,
     get_controlled_test_preparation_service,
+    get_persistence_service,
 )
 from app.schemas.ai_execution import (
     ControlledTestRequest,
@@ -23,6 +24,7 @@ from app.services.ai.validator import AttackPlanValidator
 from app.services.execution.requests_client import RequestsHttpClient
 from app.services.execution.errors import RequestExecutionError
 from app.services.execution.rest_executor import RestRequestExecutor
+from app.services.persistence import PersistenceService
 
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -58,6 +60,7 @@ def run_controlled_test(
     request: ControlledTestRequest,
     executor: Annotated[ControlledTestExecutor, Depends(get_controlled_test_executor)],
     contexts: Annotated[ControlledTestContextStore, Depends(get_controlled_test_context_store)],
+    persistence: Annotated[PersistenceService, Depends(get_persistence_service)],
 ) -> ControlledTestResponse:
     """Execute a pre-validated BOLA hypothesis against trusted server-side input."""
     try:
@@ -91,4 +94,5 @@ def run_controlled_test(
             detail="Controlled test execution could not be completed.",
         ) from exc
 
+    persistence.record_controlled_test(str(context.original_request.url), result)
     return ControlledTestResponse.from_result(result)

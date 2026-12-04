@@ -19,6 +19,7 @@ export default function App() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/new-scan" element={<NewScanPage />} />
         <Route path="/history" element={<ScanHistoryPage />} />
+        <Route path="/scans" element={<ScanHistoryPage />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />

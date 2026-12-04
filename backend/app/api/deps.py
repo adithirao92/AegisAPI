@@ -11,6 +11,7 @@ from app.services.auth.credential_store import CredentialStore
 from app.services.auth.credential_vault import CredentialVault
 from app.services.auth.manager import AuthenticationManager
 from app.services.discovery.session import DiscoverySessionStore
+from app.services.persistence import PersistenceService
 
 
 database_engine = create_database_engine(settings.database_url)
@@ -54,3 +55,8 @@ def get_controlled_test_preparation_service() -> ControlledTestPreparationServic
         authentication_manager=_authentication_manager,
         authentication_injector=_authentication_injector,
     )
+
+
+def get_persistence_service() -> PersistenceService:
+    """Return a persistence service backed by the shared application database."""
+    return PersistenceService(database_session_factory)

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from urllib.parse import urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from app.models.records import (
@@ -15,6 +16,7 @@ from app.models.records import (
     ScanRecord,
 )
 from app.schemas.advisory import CloudSecurityAdvisory
+from app.services.ai.execution import ControlledTestExecutionResult
 
 
 class PersistenceService:
@@ -42,6 +44,40 @@ class PersistenceService:
             session.commit()
             return scan
 
+    def record_controlled_test(
+        self,
+        target_url: str,
+        result: ControlledTestExecutionResult,
+    ) -> ScanRecord:
+        """Persist controlled execution as informational evidence, never as a verdict."""
+        target = urlsplit(target_url)
+        scan = ScanRecord(
+            target_api_name=target.hostname or target.netloc or target_url,
+            target_api_type="REST",
+            total_findings=0,
+        )
+        finding = FindingRecord(
+            vulnerability_type="Controlled BOLA Test Evidence",
+            severity="info",
+            endpoint=result.attack_plan.endpoint,
+            evidence={
+                "attack_plan": result.attack_plan.model_dump(mode="json"),
+                "execution_status": result.execution_status.value,
+                "execution_response": result.execution_response.model_dump(mode="json"),
+                "evidence": result.evidence.model_dump(mode="json"),
+            },
+            remediation=(
+                "Review captured test evidence manually; controlled test execution "
+                "does not issue an automated vulnerability verdict."
+            ),
+        )
+        finding.risk_assessment = RiskAssessmentRecord(risk_score=0, risk_level="informational")
+        scan.findings.append(finding)
+        with self._session_factory() as session:
+            session.add(scan)
+            session.commit()
+            return scan
+
     def get_scan(self, scan_id: str) -> ScanRecord | None:
         """Retrieve one scan with all persistence relationships loaded."""
         with self._session_factory() as session:
@@ -51,6 +87,27 @@ class PersistenceService:
         """List persisted scans newest first."""
         with self._session_factory() as session:
             return list(session.scalars(self._query().order_by(ScanRecord.scanned_at.desc())))
+
+    def list_findings(
+        self,
+        severity: str | None = None,
+    ) -> list[tuple[FindingRecord, ScanRecord]]:
+        """List persisted findings newest first, optionally filtering by severity."""
+        query = (
+            select(FindingRecord, ScanRecord)
+            .join(ScanRecord, FindingRecord.scan_id == ScanRecord.id)
+            .options(
+                selectinload(FindingRecord.risk_assessment)
+                .selectinload(RiskAssessmentRecord.cloud_recommendations),
+                selectinload(FindingRecord.risk_assessment)
+                .selectinload(RiskAssessmentRecord.advisories),
+            )
+            .order_by(FindingRecord.created_at.desc())
+        )
+        if severity is not None:
+            query = query.where(func.lower(FindingRecord.severity) == severity.lower())
+        with self._session_factory() as session:
+            return [(finding, scan) for finding, scan in session.execute(query)]
 
     def delete_scan(self, scan_id: str) -> bool:
         """Delete a scan and its child records, returning whether it existed."""

@@ -48,6 +48,23 @@ export interface ScanDetail extends ScanRecord {
   findings: FindingRecord[];
 }
 
+export interface ScanReport {
+  scan_id: string;
+  target_api_name: string;
+  target_api_type: string;
+  scanned_at: string;
+  generated_at: string;
+  disclaimer: string;
+  summary: {
+    total_findings: number;
+    recorded_items: number;
+    max_risk_score: number;
+    critical_findings: number;
+    advisory_count: number;
+  };
+  findings: Array<Omit<FindingRecord, "id">>;
+}
+
 export interface DashboardSummary {
   apis_scanned: number;
   total_findings: number;
@@ -87,6 +104,14 @@ export function listScans(): Promise<ScanRecord[]> {
 
 export function getScanDetail(scanId: string): Promise<ScanDetail> {
   return request<ScanDetail>(`/api/v1/scans/${encodeURIComponent(scanId)}`);
+}
+
+export function fetchScanReport(scanId: string): Promise<ScanReport> {
+  return request<ScanReport>(`/api/v1/reports/${encodeURIComponent(scanId)}`);
+}
+
+export function getReportDownloadUrl(scanId: string, format: "json" | "markdown"): string {
+  return `${API_BASE_URL}/api/v1/reports/${encodeURIComponent(scanId)}/download?format=${format}`;
 }
 
 export function deleteScan(scanId: string): Promise<void> {
